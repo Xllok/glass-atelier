@@ -634,11 +634,13 @@ async function records(action,val){
   tx.oncomplete=()=>resolve(r.result);tx.onabort=tx.onerror=()=>reject(tx.error)
  })
 }
-let mode='home',s,tab=0,tool=1,color=0,pattern=1,pressure=.66,turning=false,heating=false,blowing=false,drag=null,contact=null,furnace=0,inserted=false,paused=false,progress=0
+let mode='home',s,tab=1,tool=1,color=0,pattern=1,pressure=.66,turning=false,heating=false,blowing=false,drag=null,contact=null,furnace=0,inserted=false,paused=false,progress=0
 let savedId=0,work,frames=[],spacing=.42,frameTime=0,first=null,fromGallery=false,busy=false,shaping=false
 let timer,lastTick=0,prev=0,tick=0,checkpoint=0,prevHit=false,bookOpen=false
 const ui=$('ui'),modal=$('modal')
 const btn=(key,label,cls='',attr='')=>`<button data-act="${key}" class="${cls}" ${attr}>${label}</button>`
+// Keep stored tab IDs stable for existing drafts.
+const benchOrder=[1,2,0,3]
 const tabNames=()=>tr(['色付け','吹き込み','成形','仕上げ'],['Color','Blow','Shape','Finish'])
 const toolNames=()=>tr(['マーバー','ジャック','木製ブロック','ピンサー','ハサミ','パドル','ポンテ竿','細ジャック'],['Marver','Jacks','Block','Pincers','Shears','Paddle','Punty','Fine jacks'])
 const tips=()=>tr(['広い面を押して側面を平らにする','内側へ押して絞る。持ち替え後は左端を押すと開く','丸めたいところをなでる','つまんで手前に引き、片側を伸ばす','持ち替え後、左端付近を押して切る','右端を押し続けて底を平らにする','右端に当て続けて持ち替える。以後は吹けません','狭い範囲を絞る。持ち替え後は左端で口を開く'],['Press across the side to flatten it','Press to narrow. After transfer, press the left end to flare','Stroke the surface to round it','Pull one side out. Drag right to lengthen','After transfer, press near the left edge to trim','Hold against the right end to flatten the foot','Hold against the right end to transfer. This ends blowing','Pinch a thin groove or flare a transferred rim'])
@@ -670,7 +672,7 @@ function home(){
 function start(id=-1,pair=null,resume=false){
  stopInputs();closeDialog()
  if(resume){({mode,s,first,tab,tool,inserted}=savedDraft)}
- else{clearDraft();s=blank(id);mode='gather';inserted=false;tab=0;tool=1;first=pair}
+ else{clearDraft();s=blank(id);mode='gather';inserted=false;tab=1;tool=1;first=pair}
  frames=[];frameTime=0;spacing=.42;furnace=0;fromGallery=false;savedId=0;progress=0;prevHit=false
  drawUI();saveDraft()
 }
@@ -712,7 +714,7 @@ function drawUI(){
  ui.innerHTML=`<div class="metrics"><div><div class="temp" id="temp"></div><div class="track"><i id="meter"></i></div><small id="thermal"></small></div><div class="measure"><div id="size"></div><div id="target">${s.order<0?'':plan(s.order)}${first?'<br>'+tr('一作目の口径 ','First rim ')+first.mouth.toFixed(1)+' cm':''}</div></div></div>
  <div class="dock"><div class="guide" id="guide">${guide}</div>
  <div class="pad ${taking?'':tab===2?'tools':tab===0?'palette':''}">${controls}</div>
- ${taking?'':`<div class="tabs">${rot}${tabNames().map((n,i)=>btn('tab'+i,icon(['color','air','t1','check'][i])+n,i===tab?'active':'')).join('')}${btn('heat',icon('fire')+tr('再加熱','Reheat'),'','id="heat"')}</div>`}
+ ${taking?'':`<div class="tabs">${rot}${benchOrder.map(i=>btn('tab'+i,icon(['color','air','t1','check'][i])+tabNames()[i],i===tab?'active':'')).join('')}${btn('heat',icon('fire')+tr('再加熱','Reheat'),'','id="heat"')}</div>`}
  </div>`
  if($('pressure'))$('pressure').oninput=e=>{pressure=e.target.value/100;$('pow').textContent=tr('圧力 ','Power ')+e.target.value+'%'}
  if($('pattern'))$('pattern').onchange=e=>pattern=e.target.selectedIndex
@@ -870,10 +872,11 @@ function loop(now){
 function help(){
  dialog(tr('工房の手引き','Workshop guide'),[
   [tr('01　巻き取り','01　Gather'),tr('「炉に入れる」を押し、上下にスワイプするか回転ボタンを長押し。20〜45 rpm で均一に巻けます。多く取るほど重く、少ないと薄くなります。65 g から作業台へ移れます。','Insert the pipe and swipe vertically or hold rotate. Aim for 20–45 rpm and 180–280 g. The bench opens at 65 g.')],
-  [tr('02　色を置く','02　Decorate'),tr('色と模様を選び、ガラスに直接触れます。回転させて違う面にも色を重ねてください。','Pick a color and pattern. Touch the glass to apply. Rotate to work around the vessel.')],
-  [tr('03　息と熱','03　Breath & heat'),tr('吹き込みはまず1秒ずつ。棹が止まると下に垂れます。硬くなったら再加熱を長押し。冷えきったときは短く何度か加熱し、ひび割れを防ぎます。マイクは選択時のみ音量を端末内で測ります。','Blow for a second at a time. Keep rolling against gravity. Hold Reheat to soften. Pulse heat on very cold glass to avoid shock. Optional mic measures volume locally.')],
-  [tr('04　工具と持ち替え','04　Tools & transfer'),tr('工具を選びガラスの輪郭から内側へドラッグ。深さと時間が形を決めます。仕上げではポンテ竿を右端に当て続け、持ち替えたら左端で口を広げます。持ち替え後は吹けません。ハサミで左端を切り、パドルで底を整えます。','Drag a tool into the edge. In Finish, hold on the right end to transfer to the punty. This ends blowing. Flare the left rim, trim with shears and flatten the right end with the paddle.')],
-  [tr('05　展示','05　Gallery'),tr('徐冷後に作品名を入力して保存。作品を左右に回して撮影できます。販売しても展示は残ります。データはこのブラウザに保存されます。','Anneal, title and save. Drag to rotate for a photo. Sold pieces stay on exhibit. Data is local to this browser.')]
+  [tr('02　吹き込み','02　Blow'),tr('吹き込みはまず1秒ずつ。棹が止まると下に垂れます。硬くなったら再加熱を長押し。冷えきったときは短く何度か加熱し、ひび割れを防ぎます。マイクは選択時のみ音量を端末内で測ります。','Blow for a second at a time. Keep rolling against gravity. Hold Reheat to soften. Pulse heat on very cold glass to avoid shock. Optional mic measures volume locally.')],
+  [tr('03　成形','03　Shape'),tr('工具を選び、ガラスの輪郭から内側へドラッグ。深さと時間が形を決めます。冷えたら再加熱してください。','Select a tool and drag into the glass. Pressure and time shape the surface. Reheat as needed.')],
+  [tr('04　色付け','04　Color'),tr('色と模様を選び、ガラスに直接触れます。回転させて違う面にも色を重ねてください。','Pick a color and pattern. Touch the glass to apply. Rotate to work around the vessel.')],
+  [tr('05　仕上げ','05　Finish'),tr('ポンテ竿を右端に当て続けて持ち替え、左端で口を広げます。持ち替え後は吹けません。ハサミで左端を切り、パドルで底を整えます。','Hold the punty against the right end to transfer. This ends blowing. Flare the left rim, trim with shears and flatten the right end with the paddle.')],
+  [tr('06　展示','06　Gallery'),tr('徐冷後に作品名を入力して保存。作品を左右に回して撮影できます。販売しても展示は残ります。データはこのブラウザに保存されます。','Anneal, title and save. Drag to rotate for a photo. Sold pieces stay on exhibit. Data is local to this browser.')]
  ].map(([a,b])=>`<h3>${a}</h3><p>${b}</p>`).join('')+btn('close',tr('工房へ','Return'),'primary'))
 }
 function orderList(){
@@ -1020,7 +1023,7 @@ document.addEventListener('click',async e=>{
  }
  if(k==='home')home()
  if(k==='insert'){inserted=!inserted;turning=false;drawUI()}
- if(k==='bench'&&s.mass>=65){sampleFrame(true);mode='bench';inserted=false;tab=0;drawUI();saveDraft()}
+ if(k==='bench'&&s.mass>=65){sampleFrame(true);mode='bench';inserted=false;tab=1;drawUI();saveDraft()}
  if(k.startsWith('tab')){stopInputs();tab=i;drawUI()}
  if(k.startsWith('color')){color=i;drawUI()}
  if(k.startsWith('tool')){tool=i;drawUI()}
