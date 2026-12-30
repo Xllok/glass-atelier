@@ -146,6 +146,10 @@ details .line{font-size:12px}
  .brand button{padding:0 4px;min-width:30px}
  .links button:last-child{padding:0 3px 0 7px}
 }
+.proPanel{margin:0 0 18px;padding:14px;border:1px solid #edc28b62;border-radius:6px;background:#e4b97e08}
+.proPanel strong{font:18px Georgia,serif;color:#f3c793}
+#devices .proPanel p{margin:6px 0}
+#proData{display:block;white-space:pre-line;font-variant-numeric:tabular-nums;color:#ffdead}
 </style></head><body>
 <canvas id="scene"></canvas><canvas id="glass"></canvas><div id="veil"></div><canvas id="touch"></canvas>
 <main id="ui"></main><header id="top"></header><aside id="modal" hidden></aside><output id="notice"></output>
@@ -785,7 +789,154 @@ function surfacePoint(x,y){
 
 </script><script>
 'use strict'
-// Browser-provided gamepads only. No device identifiers leave this page.
+// Optional, user-initiated, wired Switch 2 Pro input. No pairing, flash, firmware or calibration writes.
+const proFilter={vendorId:0x057e,productId:0x2069}
+const pro={hid:null,usb:null,reading:false,busy:false,n:0,at:0,code:0,imu:false,seq:0,vib:0,
+ motion:[0,0,0],pressed:'',msg:'',next:0,seen:new Set(),peak:0,travel:0,gen:0}
+const proPad={index:8097,id:'Nintendo Switch 2 Pro Controller · USB',mapping:'atelier',
+ buttons:Array.from({length:18},()=>({value:0,pressed:false})),axes:[0,0,0,0],pose:null,
+ vibrationActuator:{playEffect:(_,e)=>proRumble(e.weakMagnitude,e.duration)}}
+const proNames=['B','A','Y','X','L','R','ZL','ZR','−','+','LS','RS','↑','↓','←','→','GL','GR']
+const proFields={5:[2,3,0,1,22,6,23,7,8,9,11,10,17,16,19,18,25,24],9:[0,1,2,3,12,4,13,5,14,6,15,7,11,8,10,9,20,18]}
+function proDecode(id,data){
+ if(!proFields[id]||data.byteLength<(id===5?60:14))return false
+ let u=id===5?4:2,stick=id===5?10:5
+ const byte=i=>data.getUint8(i)
+ for(let i=0;i<18;i++){
+  const j=proFields[id][i],b=proPad.buttons[i]
+  b.pressed=!!(byte(u+(j>>3))&(1<<(j%8)));b.value=Number(b.pressed)
+  if(b.pressed)pro.seen.add(proNames[i])
+ }
+ for(let i=0;i<4;i+=2,stick+=3){
+  let x=byte(stick)+((byte(stick+1)&15)<<8),y=(byte(stick+1)>>4)+16*byte(stick+2)
+  proPad.axes[i]=x||y?clamp((x-2048)/1600,-1,1):0
+  proPad.axes[i+1]=x||y?clamp((2048-y)/1600,-1,1):0
+ }
+ pro.travel=Math.max(pro.travel,...proPad.axes.map(Math.abs))
+ if(id===5){
+  const scale=Math.PI/180*2000/32768
+  const v=[54,56,58].map(j=>data.getInt16(j,true)*scale)
+  if(v.some(a=>a!==0)||[48,50,52].some(j=>data.getInt16(j,true)!==0)){
+   if(!pro.imu){pro.imu=true;proPad.pose={angularVelocity:pro.motion}}
+   for(let i=0;i<3;i++)pro.motion[i]=.58*pro.motion[i]+.42*(Math.abs(v[i])<.038?0:v[i])
+   pro.peak=Math.max(pro.peak,...v.map(Math.abs))
+  }
+ }else{pro.imu=false;proPad.pose=null}
+ pro.n++;pro.at=performance.now();pro.code=id
+ return true
+}
+function proReceive(e){if(e.device===pro.hid)proDecode(e.reportId,e.data)}
+function proLive(){return pro.hid?.opened&&pro.n>0&&performance.now()-pro.at<480}
+function proPacket(seq,strength){
+ const packet=new Uint8Array(63)
+ let a=Math.round(360*clamp(strength)),hi=391|(a<<10),lo=274|(a<<10)
+ for(const pos of [0,16]){
+  packet[pos]=80+(seq&15)
+  packet.set([hi&255,(hi>>8)&255,(hi>>16)|(lo<<4&255),(lo>>4)&255,(lo>>12)&255],pos+1)
+ }
+ return packet
+}
+async function proRumble(amount,duration){
+ const h=pro.hid,token=++pro.vib
+ if(!h?.opened)return false
+ const end=performance.now()+clamp(duration,0,320)
+ try{
+  while(amount>0&&token===pro.vib&&h.opened&&!document.hidden&&performance.now()<end){
+   await h.sendReport(2,proPacket(pro.seq++,amount))
+   await new Promise(r=>setTimeout(r,13))
+  }
+  if(token===pro.vib&&h.opened)await h.sendReport(2,proPacket(pro.seq++,0))
+  return true
+ }catch{return false}
+}
+function proStatus(msg=''){
+ pro.msg=msg
+ if($('devices'))inputDialog()
+}
+function proUi(){
+ if(!navigator.hid||!navigator.usb)return ''
+ const h=pro.hid?.opened
+ return '<section class="proPanel"><strong>Switch 2 Pro · USB</strong><p>'+
+ (pro.msg?esc(pro.msg):h?tr('入力が届かない場合は USB を開始してください。','Start USB if inputs are missing.'):tr('Mac / PC に有線接続し、2回とも同じプロコンを選択。','Use a data cable. Select the same controller twice.'))+
+ '</p><div class="controlsRow">'+(h?
+ btn('proUsb',tr('② USB を開始','② Start USB'),proLive()?'':'primary',pro.busy?'disabled':'')+btn('proStop',tr('切断','Disconnect'),' ',pro.busy?'disabled':''):
+ btn('proHid',tr('① プロコンを選択','① Select Pro Controller'),'primary',pro.busy?'disabled':''))+
+ '</div><small id="proData"></small></section>'
+}
+function proTick(){
+ if(!pro.hid||!$('proData')||performance.now()<pro.next)return
+ pro.next=performance.now()+135
+ let down=proPad.buttons.map((v,j)=>v.pressed?proNames[j]:'').filter(Boolean).join(' ')
+ let data=proLive()?tr('受信中','Live')+' · '+pro.n+' · '+(down||'—')+'\n'+
+ 'L / R　'+proPad.axes.map(x=>x.toFixed(2)).join('  ')+'\n'+
+ (pro.imu?'GYRO　'+pro.motion.map(x=>Math.round(x*180/Math.PI)).join('  ')+' °/s':tr('ジャイロ未受信','No gyro signal')):tr('入力待ち','Waiting for reports')
+ $('proData').textContent=data+'\n'+tr('検出済み ','Detected ')+[...pro.seen].join(' ')+'　'+Math.round(pro.travel*100)+'%　'+Math.round(pro.peak*180/Math.PI)+'°/s'
+}
+async function proEnd(){
+ pro.gen++;const h=pro.hid
+ if(h){
+  h.removeEventListener('inputreport',proReceive)
+  if(h.opened){await proRumble(0,0);await h.close().catch(()=>{})}
+ }
+ pro.hid=pro.usb=proPad.pose=null;pro.n=pro.peak=pro.travel=pro.at=0;pro.imu=false;pro.seen.clear();pro.motion.fill(0)
+ stopPad();proStatus()
+}
+async function proChoose(){
+ if(pro.busy)return
+ pro.busy=true
+ try{
+  const picked=await navigator.hid.requestDevice({filters:[proFilter]})
+  let h=picked.find(p=>p.vendorId===proFilter.vendorId&&p.productId===proFilter.productId)
+  if(!h)throw new DOMException('Cancel','NotFoundError')
+  if(!h.opened)await h.open()
+  pro.hid=h;h.addEventListener('inputreport',proReceive)
+  pro.msg=tr('HID 接続済み。次に USB を開始してください。','HID connected. Start USB next.')
+ }catch(e){pro.msg=tr('未接続 · ','Not connected · ')+e.name}
+ finally{pro.busy=false;proStatus(pro.msg)}
+}
+async function proStart(){
+ if(pro.busy||!pro.hid?.opened)return
+ pro.busy=true
+ let usb,claimed=false
+ try{
+  usb=await navigator.usb.requestDevice({filters:[proFilter]})
+  if(usb.vendorId!==proFilter.vendorId||usb.productId!==proFilter.productId)throw Error('Wrong device')
+  await usb.open()
+  if(!usb.configuration)await usb.selectConfiguration(1)
+  let iface=usb.configuration.interfaces.find(v=>v.interfaceNumber===1&&v.alternate.interfaceClass===255)
+  if(!iface)throw Error('USB interface 1')
+  let ep=iface.alternate.endpoints.find(v=>v.type==='bulk'&&v.direction==='out'&&v.endpointNumber===2)
+  if(!ep)throw Error('USB endpoint 2')
+  await usb.claimInterface(1);claimed=true;pro.usb=usb
+  // Fixed volatile configuration only: features, report type and USB streaming.
+  const send=async (type,sub,payload)=>{
+   let packet=Uint8Array.of(type,145,0,sub,0,payload.length,0,0,...payload)
+   let reply=await usb.transferOut(ep.endpointNumber,packet)
+   if(reply.status!=='ok'||reply.bytesWritten!==packet.length)throw Error('USB '+reply.status)
+   await new Promise(r=>setTimeout(r,36))
+  }
+  await send(12,2,[39,0,0,0]);await send(12,4,[39,0,0,0])
+  await send(17,1,[]);await send(3,10,[5,0,0,0]);await send(3,13,[1,0,255,255,255,255,255,255])
+  await new Promise(r=>setTimeout(r,350))
+  if(!proLive()){
+   await send(3,10,[9,0,0,0]);await send(3,13,[1,0,255,255,255,255,255,255])
+   await new Promise(r=>setTimeout(r,350))
+  }
+  pro.msg=proLive()?tr('入力を受信しました。A と左右スティックでお試しください。','Input detected. Try A and both sticks.'):tr('入力待ち。USB を差し直して再試行してください。','No reports. Unplug and reconnect.')
+ }catch(e){pro.msg=tr('USB 接続未完了 · ','USB not ready · ')+(e.name==='Error'?e.message:e.name)}
+ finally{
+  if(claimed)await usb.releaseInterface(1).catch(()=>{})
+  if(usb?.opened)await usb.close().catch(()=>{})
+  pro.usb=null;pro.busy=false;proStatus(pro.msg)
+ }
+}
+navigator.hid?.addEventListener('disconnect',e=>{if(e.device===pro.hid)proEnd()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&pro.hid?.opened)proRumble(0,0)})
+window.addEventListener('pagehide',()=>{if(pro.hid)proEnd()})
+
+</script><script>
+'use strict'
+// Browser gamepads and optional USB controller. No device identifiers leave this page.
 const pad={slot:-1,device:null,buttons:[],axes:[],menu:0,lastRoot:null,repeat:0,held:false,
  active:false,ux:.55,uy:-.24,air:0,heat:0,spin:null,nextPulse:0,block:false,ready:false,
  previous:'',motion:false,posePitch:0,learning:null,actuator:false,flash:0}
@@ -809,7 +960,7 @@ function pulse(amount,duration=65,test=false){
   else if(motor?.pulse)out=motor.pulse(amount,duration)
   else if(navigator.vibrate){if(!navigator.vibrate(Math.round(duration*amount)))msg();else if(test)toast(tr('端末の振動をテスト','Testing device vibration'));return}
   else return msg()
-  Promise.resolve(out).then(result=>{if(result===false||result==='not-supported')msg()}).catch(msg)
+  Promise.resolve(out).then(result=>{if(result===false||result==='not-supported')msg();else if(test&&pad.device===proPad)toast(tr('振動信号を送信しました','Rumble signal sent'))}).catch(msg)
  }catch{msg()}
 }
 function feedback(t,hit,m){
@@ -864,7 +1015,7 @@ function inputDialog(){
  const on=b=>b?tr('オン','On'):tr('オフ','Off')
  const enabled=tiltInput.on||motion&&pad.motion
  dialog(tr('操作と振動','Input & feedback'),`<div id="devices">
- <small class="eyebrow">GAMEPAD</small><p id="padName">${name}</p>
+ ${proUi()}<small class="eyebrow">GAMEPAD</small><p id="padName">${name}</p>
  <div class="controlsRow">${btn('vibe',tr('振動 ','Rumble ')+on(v),v?'active':'')}${btn('testVibe',tr('振動テスト','Test rumble'),'',!v?'disabled':'')}</div>
  <small>${motor?.playEffect||motor?.pulse?tr('パッド振動の出力先を検出','Controller actuator detected'):navigator.vibrate?tr('端末振動のみ','Phone vibration only'):tr('振動出力なし · 過熱は画面でも警告','No actuator · on-screen heat warning active')}</small>
  <h3>${tr('棹の操作','Pipe motion')}</h3>
@@ -881,6 +1032,9 @@ function inputDialog(){
  </div>`+btn('close',tr('閉じる','Close'),'primary'))
 }
 function settingsClick(k,i){
+ if(k==='proHid')proChoose()
+ if(k==='proUsb')proStart()
+ if(k==='proStop')proEnd()
  if(k==='devices'){pad.learning=null;inputDialog()}
  if(k==='phoneTilt')toggleTilt()
  if(k==='zero'){zeroTilt();toast(tr('今の向きを水平に設定','Centered'))}
@@ -923,7 +1077,9 @@ function action(k){document.querySelector('button[data-act="'+k+'"]:not(:disable
 function pollPad(dt,t){
  let list=[]
  try{list=Array.from(navigator.getGamepads?.()||[]).filter(p=>p&&p.connected!==false)}catch{}
- let p=list.find(p=>p.index===pad.slot)||list[0]||null
+ proTick()
+ if(pro.hid)list=list.filter(v=>!/2069|Switch 2 Pro/i.test(v.id))
+ let p=proLive()?proPad:list.find(p=>p.index===pad.slot)||list[0]||null
  if(!p||p.index!==pad.slot||p.id!==pad.device?.id){
   if(pad.device||p){
    let lost=pad.device
@@ -944,7 +1100,7 @@ function pollPad(dt,t){
  pad.buttons=b
  let map=padMap(p),val=i=>b[map[i]]||0,press=i=>val(i)>.48&&!(old[map[i]]>.48)
  const j=b.findIndex((v,i)=>v>.48&&!(old[i]>.48))
- if(j>=0||a.some(v=>Math.abs(v)>.25))pad.active=true
+ if(j>=0||a.some(v=>Math.abs(v)>.25)||p===proPad&&pad.motion)pad.active=true
  if($('liveInput'))$('liveInput').textContent=tr('入力 ','Input ')+b.flatMap((v,i)=>v>.2?['#'+i]:[]).join(' ')+'　'+a.slice(0,4).map(n=>n.toFixed(1)).join(' / ')
  if(pad.block){if(b.every(v=>v<.24))pad.block=false;return}
  if(paused&&$('devices')&&pad.learning!==null){
@@ -957,6 +1113,10 @@ function pollPad(dt,t){
   return
  }
  if(!pad.active)return
+ if(p===proPad&&$('devices')&&pad.learning===null){
+  if(press(9)||press(1))closeDialog()
+  return
+ }
  if(press(9)){if($('devices'))closeDialog();else if(!paused)inputDialog();return}
  if(paused||mode==='home'||mode==='result'){
   if(!paused&&mode==='result'){s.angle+=(a[2]||0)*dt*3;moveView((a[0]||0)*dt*300,0)}
