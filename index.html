@@ -791,8 +791,8 @@ function surfacePoint(x,y){
 'use strict'
 // Optional, user-initiated, wired Switch 2 Pro input. No pairing, flash, firmware or calibration writes.
 const proFilter={vendorId:0x057e,productId:0x2069}
-const pro={hid:null,usb:null,reading:false,busy:false,n:0,at:0,code:0,imu:false,seq:0,vib:0,
- motion:[0,0,0],pressed:'',msg:'',next:0,seen:new Set(),peak:0,travel:0,gen:0}
+const pro={hid:null,usb:null,acks:0,send:null,busy:false,n:0,at:0,code:0,imu:false,seq:0,vib:0,
+ motion:[0,0,0],msg:'',next:0,seen:new Set(),peak:0,travel:0,gen:0}
 const proPad={index:8097,id:'Nintendo Switch 2 Pro Controller · USB',mapping:'atelier',
  buttons:Array.from({length:18},()=>({value:0,pressed:false})),axes:[0,0,0,0],pose:null,
  vibrationActuator:{playEffect:(_,e)=>proRumble(e.weakMagnitude,e.duration)}}
@@ -829,7 +829,7 @@ function proReceive(e){if(e.device===pro.hid)proDecode(e.reportId,e.data)}
 function proLive(){return pro.hid?.opened&&pro.n>0&&performance.now()-pro.at<480}
 function proPacket(seq,strength){
  const packet=new Uint8Array(63)
- let a=Math.round(360*clamp(strength)),hi=391|(a<<10),lo=274|(a<<10)
+ let a=Math.round(430*clamp(strength)),hi=391|(a<<10),lo=274|(a<<10)
  for(const pos of [0,16]){
   packet[pos]=80+(seq&15)
   packet.set([hi&255,(hi>>8)&255,(hi>>16)|(lo<<4&255),(lo>>4)&255,(lo>>12)&255],pos+1)
@@ -839,11 +839,14 @@ function proPacket(seq,strength){
 async function proRumble(amount,duration){
  const h=pro.hid,token=++pro.vib
  if(!h?.opened)return false
+ if(pro.send&&amount>0&&duration>0&&!document.hidden){
+  try{await pro.send(10,2,[amount>=.65?5:3,0,0,0]);return true}catch{}
+ }
  const end=performance.now()+clamp(duration,0,320)
  try{
   while(amount>0&&token===pro.vib&&h.opened&&!document.hidden&&performance.now()<end){
    await h.sendReport(2,proPacket(pro.seq++,amount))
-   await new Promise(r=>setTimeout(r,13))
+   await new Promise(r=>setTimeout(r,4))
   }
   if(token===pro.vib&&h.opened)await h.sendReport(2,proPacket(pro.seq++,0))
   return true
@@ -859,21 +862,23 @@ function proUi(){
  return '<section class="proPanel"><strong>Switch 2 Pro · USB</strong><p>'+
  (pro.msg?esc(pro.msg):h?tr('入力が届かない場合は USB を開始してください。','Start USB if inputs are missing.'):tr('Mac / PC に有線接続し、2回とも同じプロコンを選択。','Use a data cable. Select the same controller twice.'))+
  '</p><div class="controlsRow">'+(h?
- btn('proUsb',tr('② USB を開始','② Start USB'),proLive()?'':'primary',pro.busy?'disabled':'')+btn('proStop',tr('切断','Disconnect'),' ',pro.busy?'disabled':''):
- btn('proHid',tr('① プロコンを選択','① Select Pro Controller'),'primary',pro.busy?'disabled':''))+
+ (pro.send?'':btn('proUsb',tr('② USB を開始','② Start USB'),'primary',pro.busy?'disabled':''))+btn('proStop',tr('切断','Disconnect'),' ',pro.busy?'disabled':''):
+ btn('proHid',tr('① プロコンを選択','① Select Pro Controller'),'primary',pro.busy?'disabled':'')+btn('proAgain',tr('再接続','Reconnect'),'',pro.busy?'disabled':''))+
  '</div><small id="proData"></small></section>'
 }
 function proTick(){
  if(!pro.hid||!$('proData')||performance.now()<pro.next)return
  pro.next=performance.now()+135
  let down=proPad.buttons.map((v,j)=>v.pressed?proNames[j]:'').filter(Boolean).join(' ')
- let data=proLive()?tr('受信中','Live')+' · '+pro.n+' · '+(down||'—')+'\n'+
+ let data=proLive()?tr('受信中','Live')+' · HID 0'+pro.code+' · USB '+pro.acks+' · '+pro.n+' · '+(down||'—')+'\n'+
  'L / R　'+proPad.axes.map(x=>x.toFixed(2)).join('  ')+'\n'+
  (pro.imu?'GYRO　'+pro.motion.map(x=>Math.round(x*180/Math.PI)).join('  ')+' °/s':tr('ジャイロ未受信','No gyro signal')):tr('入力待ち','Waiting for reports')
  $('proData').textContent=data+'\n'+tr('検出済み ','Detected ')+[...pro.seen].join(' ')+'　'+Math.round(pro.travel*100)+'%　'+Math.round(pro.peak*180/Math.PI)+'°/s'
 }
 async function proEnd(){
- pro.gen++;const h=pro.hid
+ pro.gen++;const h=pro.hid,u=pro.usb
+ pro.send=null;pro.acks=0;pro.usb=null
+ if(u?.opened)await u.close().catch(()=>{})
  if(h){
   h.removeEventListener('inputreport',proReceive)
   if(h.opened){await proRumble(0,0);await h.close().catch(()=>{})}
@@ -881,11 +886,21 @@ async function proEnd(){
  pro.hid=pro.usb=proPad.pose=null;pro.n=pro.peak=pro.travel=pro.at=0;pro.imu=false;pro.seen.clear();pro.motion.fill(0)
  stopPad();proStatus()
 }
-async function proChoose(){
+async function proAgain(){
+ if(pro.busy||pro.hid)return
+ const match=p=>p.vendorId===proFilter.vendorId&&p.productId===proFilter.productId
+ try{
+  const hs=(await navigator.hid.getDevices()).filter(match),us=(await navigator.usb.getDevices()).filter(match)
+  if(hs.length!==1||us.length!==1)return proStatus(tr('① からプロコンを選択してください。','Use ① to select a controller.'))
+  await proChoose(hs[0])
+  if(pro.hid===hs[0])await proStart(us[0])
+ }catch(e){proStatus(e.name)}
+}
+async function proChoose(saved){
  if(pro.busy)return
  pro.busy=true
  try{
-  const picked=await navigator.hid.requestDevice({filters:[proFilter]})
+  const picked=saved?[saved]:await navigator.hid.requestDevice({filters:[proFilter]})
   let h=picked.find(p=>p.vendorId===proFilter.vendorId&&p.productId===proFilter.productId)
   if(!h)throw new DOMException('Cancel','NotFoundError')
   if(!h.opened)await h.open()
@@ -894,12 +909,23 @@ async function proChoose(){
  }catch(e){pro.msg=tr('未接続 · ','Not connected · ')+e.name}
  finally{pro.busy=false;proStatus(pro.msg)}
 }
-async function proStart(){
+// Drain replies on the vendor endpoint so subsequent commands are processed.
+async function proReadReplies(u){
+ try{
+  while(u===pro.usb&&u.opened){
+   const {status,data}=await u.transferIn(2,64)
+   if(status!=='ok'||!data?.byteLength||u!==pro.usb)return
+   if(data.byteLength>=8&&data.getUint8(1)===1)pro.acks++
+  }
+ }catch{}
+}
+async function proStart(saved){
  if(pro.busy||!pro.hid?.opened)return
  pro.busy=true
- let usb,claimed=false
+ const gen=pro.gen
+ let usb,ready=false
  try{
-  usb=await navigator.usb.requestDevice({filters:[proFilter]})
+  usb=saved||await navigator.usb.requestDevice({filters:[proFilter]})
   if(usb.vendorId!==proFilter.vendorId||usb.productId!==proFilter.productId)throw Error('Wrong device')
   await usb.open()
   if(!usb.configuration)await usb.selectConfiguration(1)
@@ -907,27 +933,45 @@ async function proStart(){
   if(!iface)throw Error('USB interface 1')
   let ep=iface.alternate.endpoints.find(v=>v.type==='bulk'&&v.direction==='out'&&v.endpointNumber===2)
   if(!ep)throw Error('USB endpoint 2')
-  await usb.claimInterface(1);claimed=true;pro.usb=usb
+  await usb.claimInterface(1)
+  if(pro.gen!==gen)return
+  pro.usb=usb;pro.acks=0
+  proReadReplies(usb)
   // Fixed volatile configuration only: features, report type and USB streaming.
   const send=async (type,sub,payload)=>{
+   if(pro.usb!==usb||!usb.opened)throw Error("Disconnected")
    let packet=Uint8Array.of(type,145,0,sub,0,payload.length,0,0,...payload)
    let reply=await usb.transferOut(ep.endpointNumber,packet)
    if(reply.status!=='ok'||reply.bytesWritten!==packet.length)throw Error('USB '+reply.status)
    await new Promise(r=>setTimeout(r,36))
   }
-  await send(12,2,[39,0,0,0]);await send(12,4,[39,0,0,0])
-  await send(17,1,[]);await send(3,10,[5,0,0,0]);await send(3,13,[1,0,255,255,255,255,255,255])
-  await new Promise(r=>setTimeout(r,350))
+  await send(3,13,[1,0,255,255,255,255,255,255])
+  await send(12,2,[39,0,0,0])
+  await send(17,1,[])
+  await send(12,4,[39,0,0,0])
+  await send(3,10,[5,0,0,0])
+  await new Promise(r=>setTimeout(r,180))
+  if(!pro.imu){
+   await send(12,6,[4,0,0,0,2,2,1,0,138,0])
+   await send(12,4,[39,0,0,0])
+   await send(3,10,[5,0,0,0])
+   await new Promise(r=>setTimeout(r,250))
+  }
   if(!proLive()){
-   await send(3,10,[9,0,0,0]);await send(3,13,[1,0,255,255,255,255,255,255])
+   await send(3,10,[9,0,0,0])
    await new Promise(r=>setTimeout(r,350))
   }
+  if(pro.gen!==gen)return
+  if(proLive()){ready=true;pro.send=send}
   pro.msg=proLive()?tr('入力を受信しました。A と左右スティックでお試しください。','Input detected. Try A and both sticks.'):tr('入力待ち。USB を差し直して再試行してください。','No reports. Unplug and reconnect.')
  }catch(e){pro.msg=tr('USB 接続未完了 · ','USB not ready · ')+(e.name==='Error'?e.message:e.name)}
  finally{
-  if(claimed)await usb.releaseInterface(1).catch(()=>{})
-  if(usb?.opened)await usb.close().catch(()=>{})
-  pro.usb=null;pro.busy=false;proStatus(pro.msg)
+  if(!ready){
+   if(usb===pro.usb)pro.usb=null
+   if(usb?.opened)await usb.close().catch(()=>{})
+  }
+  pro.busy=false
+  if(pro.gen===gen)proStatus(pro.msg)
  }
 }
 navigator.hid?.addEventListener('disconnect',e=>{if(e.device===pro.hid)proEnd()})
@@ -1033,6 +1077,7 @@ function inputDialog(){
 }
 function settingsClick(k,i){
  if(k==='proHid')proChoose()
+ if(k==='proAgain')proAgain()
  if(k==='proUsb')proStart()
  if(k==='proStop')proEnd()
  if(k==='devices'){pad.learning=null;inputDialog()}
