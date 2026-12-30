@@ -150,6 +150,32 @@ details .line{font-size:12px}
 .proPanel strong{font:18px Georgia,serif;color:#f3c793}
 #devices .proPanel p{margin:6px 0}
 #proData{display:block;white-space:pre-line;font-variant-numeric:tabular-nums;color:#ffdead}
+/* Controller prompts are part of the dock, away from the glass. */
+#padGuide:not([hidden])+.edition,#padGuide:not([hidden])+.touchOnly{display:none}
+.home #padGuide{position:absolute;bottom:var(--bottom);left:3.7%}
+.dock #padGuide:not([hidden]){margin:0 auto 9px}
+.result #padGuide{margin-top:12px}
+.padHints{display:flex;gap:6px 20px;flex-wrap:wrap;align-items:center;justify-content:center;font:500 14px/1.45 system-ui,sans-serif;color:var(--paper);text-shadow:0 1px 5px #000,0 1px 12px #000}
+.padHints span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.padHints kbd{font:700 12px/1 system-ui,sans-serif;letter-spacing:0;min-width:22px;height:22px;padding:0 5px;display:inline-grid;place-items:center;border-radius:14px;color:#ffe0ad;border:1px solid #ecbf82c9;background:#1d1813eb;box-shadow:0 1px 3px #0005;text-shadow:none}
+.padHints kbd+kbd{margin-left:-3px}
+.padHints em{font-style:normal;color:#ffd298}
+.padHints.secondary{margin-top:6px;color:#e1dcd5;font-size:13px}
+.padHints.secondary:empty{display:none}
+.padSheet{border-top:1px solid var(--line);margin-bottom:20px}
+.padSheet>div{display:grid;grid-template-columns:6.8em auto;padding:10px 0;border-bottom:1px solid #ebdec924;align-items:center}
+.padSheet b{color:var(--gold);font:500 14px var(--serif)}
+.padSheet .padHints{justify-content:flex-start;gap:6px 15px;text-shadow:none;font-size:13px}
+@media(max-width:719px),(max-height:550px){
+ .padHints,.padHints.secondary,.padSheet .padHints{font-size:11px;gap:4px 10px}
+ .padHints span{gap:3px}.padHints kbd{min-width:17px;height:17px;padding:0 3px;font-size:10px}
+ .padHints.secondary{margin-top:4px}
+ .padSheet>div{grid-template-columns:5.4em auto;padding:8px 0}
+ .padSheet b{font-size:12px}
+ .home #padGuide{left:2%;right:2%;bottom:max(9px,env(safe-area-inset-bottom))}
+ .dock #padGuide:not([hidden]){margin-bottom:5px}
+}
+@media(max-height:550px){.dock #padGuide:not([hidden])+.guide{display:none}.dock .padHints.secondary{display:none}.home #padGuide{left:auto;right:2%}}
 </style></head><body>
 <canvas id="scene"></canvas><canvas id="glass"></canvas><div id="veil"></div><canvas id="touch"></canvas>
 <main id="ui"></main><header id="top"></header><aside id="modal" hidden></aside><output id="notice"></output>
@@ -1052,6 +1078,60 @@ async function toggleTilt(){
   inputDialog()
  }catch{toast(tr('この端末では傾きを取得できません','Motion sensor unavailable or denied'))}
 }
+// Keep help, in-game prompts and remapped controls in sync.
+function keyName(p,i){
+ if(!p)return ''
+ if(p===proPad||/Nintendo|Joy.?Con|Pro Controller|057e/i.test(p.id))return proNames[i]??'#'+i
+ if(p.mapping==='standard'&&!/Sony|DualSense|DualShock|054c/i.test(p.id))
+  return ['A','B','X','Y','LB','RB','LT','RT','Back','Start','LS','RS','↑','↓','←','→'][i]??'#'+i
+ return '#'+i
+}
+function keySet(p){
+ const map=padMap(p)
+ const k=i=>'<kbd>'+keyName(p,map[i])+'</kbd>'
+ const hint=(key,ja,en)=>'<span>'+key+tr(ja,en)+'</span>'
+ return {k,hint,lr:k(12)+k(13),ud:k(10)+k(11),steps:k(4)+k(5),aim:tr('左スティック','Left stick'),pipe:tr('右スティック','Right stick')}
+}
+function padHelp(p){
+ const {k,hint,lr,ud,steps,aim,pipe}=keySet(p)
+ const row=(label,content)=>'<div><b>'+label+'</b><div class="padHints">'+content+'</div></div>'
+ return '<section class="padSheet">'+
+ row(tr('スティック','Sticks'),hint('<em>'+aim+'</em>','工具・色の位置','Aim')+hint('<em>'+pipe+'</em>','左右で回転、上下で傾き','Roll ↔ · Tilt ↕'))+
+ row(tr('巻き取り','Gather'),hint(k(0),'炉に入れる・引き上げる','Insert / lift')+hint(k(3),'長押しで回転','Hold to roll')+hint(k(2),'作業台へ','Bench'))+
+ row(tr('吹き込み','Blow'),hint(lr,'圧力','Pressure')+hint(k(7),'長押しで吹く','Hold to blow'))+
+ row(tr('成形','Shape'),hint(lr,'道具','Tool')+hint(k(7),'押しながら左スティックで加工','Hold and aim with left stick'))+
+ row(tr('色付け','Color'),hint(lr,'色','Color')+hint(ud,'模様','Pattern')+hint(k(7),'色を置く','Apply'))+
+ row(tr('仕上げ','Finish'),hint(k(7),'右端で長押しして持ち替え','Hold at right end to transfer')+hint(k(2),'徐冷','Anneal'))+
+ row(tr('共通','General'),hint(steps,'工程','Stages')+hint(k(6),'長押しで再加熱','Hold to heat')+hint(k(8)+' + '+aim,'視点','Camera')+hint(k(1),'戻る','Back')+hint(k(9),'設定を閉じる','Close settings'))+
+ '</section>'
+}
+function padGuide(p){
+ const {k,hint,lr,ud,steps,aim,pipe}=keySet(p)
+ let first='',more=''
+ if(mode==='home'||mode==='result'){
+  first=hint(ud,'選択','Select')+hint(k(0),'決定','Confirm')+hint(k(9),'操作一覧','Controls')
+  if(mode==='result')more=hint('<em>'+aim+'</em>','作品を回す','Rotate')+hint('<em>'+pipe+'</em>','視点','View')
+ }else if(mode==='gather'){
+  first=hint(k(0),inserted?'引き上げる':'炉に入れる',inserted?'Lift':'Insert')+hint(k(3),'長押しで回転','Hold to roll')+hint(k(2),'65 g から作業台へ','Bench at 65 g')
+  more=hint('<em>'+pipe+'</em>','左右で回転・上下で傾き','Roll ↔ · Tilt ↕')+hint(k(9),'操作一覧','Controls')
+ }else if(mode==='bench'){
+  if(tab===1)first=s.open?hint(k(4),'仕上げに戻る','Back to finish'):hint(k(7),'長押しで吹く','Hold to blow')+hint(lr,'圧力','Pressure')
+  else{
+   first=hint('<em>'+aim+'</em>','位置','Aim')
+   if(tab===2)first+=hint(lr,'道具','Tool')+hint(k(7),'長押しで加工','Hold to shape')
+   if(tab===0)first+=hint(lr,'色','Color')+hint(ud,'模様','Pattern')+hint(k(7),'色を置く','Apply')
+   if(tab===3)first+=hint(k(7),s.open?'口・底を整える':'右端で長押しして持ち替え',s.open?'Rim / foot':'Hold at right end to transfer')+hint(k(2),'徐冷','Anneal')
+  }
+  more=hint(steps,'工程','Stages')+hint(k(6),'再加熱','Heat')+hint('<em>'+pipe+'</em>','回転・傾き','Roll / tilt')+hint(k(9),'操作一覧','Controls')
+ }
+ return '<div class="padHints">'+first+'</div><div class="padHints secondary">'+more+'</div>'
+}
+function refreshPadGuide(){
+ const p=pad.device,g=$('padGuide')
+ if(!g)return
+ g.innerHTML=p?padGuide(p):''
+ g.hidden=!p
+}
 function inputDialog(){
  const p=pad.device,map=p?padMap(p):[],motor=actuator(p),v=prefs.vibe!==false
  const name=p?esc(p.id.slice(0,82)):tr('未接続 · 接続後にボタンを押してください','Not detected · connect, then press a button')
@@ -1059,20 +1139,20 @@ function inputDialog(){
  const on=b=>b?tr('オン','On'):tr('オフ','Off')
  const enabled=tiltInput.on||motion&&pad.motion
  dialog(tr('操作と振動','Input & feedback'),`<div id="devices">
- ${proUi()}<small class="eyebrow">GAMEPAD</small><p id="padName">${name}</p>
+ ${p?padHelp(p):''}${proUi()}<small class="eyebrow">GAMEPAD</small><p id="padName">${name}</p>
  <div class="controlsRow">${btn('vibe',tr('振動 ','Rumble ')+on(v),v?'active':'')}${btn('testVibe',tr('振動テスト','Test rumble'),'',!v?'disabled':'')}</div>
  <small>${motor?.playEffect||motor?.pulse?tr('パッド振動の出力先を検出','Controller actuator detected'):navigator.vibrate?tr('端末振動のみ','Phone vibration only'):tr('振動出力なし · 過熱は画面でも警告','No actuator · on-screen heat warning active')}</small>
  <h3>${tr('棹の操作','Pipe motion')}</h3>
  <div class="controlsRow">${btn('phoneTilt',tr('端末の傾き ','Phone tilt ')+on(tiltInput.on),tiltInput.on?'active':'')}${btn('zero',tr('水平を合わせる','Recenter'),' ',!enabled?'disabled':'')}</div>
  ${motion?btn('padGyro',tr('パッドジャイロ ','Pad gyro ')+on(pad.motion),pad.motion?'active':''):''}
  <p>${tr('端末の左右の傾きで棹先の上下、手前・奥で回転。静止して水平を合わせます。','Tilt left/right to lift or lower the tip, forward/back to roll. Recenter in your natural grip.')}</p>
- <small>${motion?tr('パッドの角速度を検出','Controller angular velocity detected'):tr('パッドのジャイロ信号なし。外部でジャイロを左スティックに変換しても操作できます。','No controller gyro data. External gyro-to-left-stick mapping also works.')}</small>
+ <small>${motion?tr('パッドの角速度を検出','Controller angular velocity detected'):tr('パッドのジャイロ信号なし。外部でジャイロを右スティックに変換しても操作できます。','No controller gyro data. External gyro-to-right-stick mapping also works.')}</small>
  <h3>${tr('立体視点','3D camera')}</h3>
  <p>${tr('制作画面の「3D」を押し、左右ドラッグで視点移動、上下で拡大縮小。もう一度押すと加工に戻ります。2本指でも操作できます。','Toggle 3D, then drag sideways to orbit or up/down to zoom. Toggle again to work. Two-finger gestures also work.')}</p>
  ${btn('centerView',tr('視点を戻す','Reset camera'))}
  <h3>${tr('コントローラー','Gamepad')}</h3>
- <p>${tr('左スティックの左右で回転、上下で棹先の角度。右で工具を移動。L / R で工程、十字キー左右で道具・色・圧力、上下で模様。決定か ZR を押して吹く・加工、ZL で再加熱。− を押しながら右で視点を移動。＋ で設定。','Left stick rolls and tilts the pipe. Right aims. L/R change stages. D-pad adjusts tools, colors, power and patterns. Accept or right trigger applies, left trigger reheats. Hold Minus and use right stick for camera. Plus opens settings.')}</p>
- ${p?`<small id="liveInput"></small><p>${tr('変更する操作を選び、割り当てたいボタンを押します。','Select an action, then press a controller button to bind it.')}</p><div class="mapping">${buttonNames().map((n,i)=>btn('bind'+i,n+'　'+(pad.learning===i?'…':'#'+map[i]),pad.learning===i?'active':'')).join('')}</div>${btn('defaults',tr('標準の割り当て','Default mapping'))}` :''}
+ <p>${tr('右スティックの左右で回転、上下で棹先の角度。左で工具を移動。L / R で工程、十字キー左右で道具・色・圧力、上下で模様。決定か ZR を押して吹く・加工、ZL で再加熱。− を押しながら左で視点を移動。＋ で設定。','Right stick rolls and tilts the pipe. Left aims. L/R change stages. D-pad adjusts tools, colors, power and patterns. Accept or right trigger applies, left trigger reheats. Hold Minus and use left stick for camera. Plus opens settings.')}</p>
+ ${p?`<small id="liveInput"></small><p>${tr('変更する操作を選び、割り当てたいボタンを押します。','Select an action, then press a controller button to bind it.')}</p><div class="mapping">${buttonNames().map((n,i)=>btn('bind'+i,n+'　'+(pad.learning===i?'…':keyName(p,map[i])),pad.learning===i?'active':'')).join('')}</div>${btn('defaults',tr('標準の割り当て','Default mapping'))}` :''}
  </div>`+btn('close',tr('閉じる','Close'),'primary'))
 }
 function settingsClick(k,i){
@@ -1131,6 +1211,7 @@ function pollPad(dt,t){
    stopPad();pad.device=p;pad.slot=p?.index??-1;pad.active=false;pad.buttons=[];pad.learning=null;pad.motion=false;zeroTilt()
    if(lost&&mode==='gather')inserted=false
    if(lost&&mode==='gather')drawUI()
+   else refreshPadGuide()
    drawHeader();if($('devices'))inputDialog()
    toast(p?tr('コントローラー接続 · ＋ で設定','Gamepad connected · Plus for settings'):tr('コントローラー切断','Gamepad disconnected'))
    document.querySelectorAll('.padFocus').forEach(el=>el.classList.remove('padFocus'))
@@ -1146,7 +1227,7 @@ function pollPad(dt,t){
  let map=padMap(p),val=i=>b[map[i]]||0,press=i=>val(i)>.48&&!(old[map[i]]>.48)
  const j=b.findIndex((v,i)=>v>.48&&!(old[i]>.48))
  if(j>=0||a.some(v=>Math.abs(v)>.25)||p===proPad&&pad.motion)pad.active=true
- if($('liveInput'))$('liveInput').textContent=tr('入力 ','Input ')+b.flatMap((v,i)=>v>.2?['#'+i]:[]).join(' ')+'　'+a.slice(0,4).map(n=>n.toFixed(1)).join(' / ')
+ if($('liveInput'))$('liveInput').textContent=tr('入力 ','Input ')+b.flatMap((v,i)=>v>.2?[keyName(p,i)]:[]).join(' ')+'　'+a.slice(0,4).map(n=>n.toFixed(1)).join(' / ')
  if(pad.block){if(b.every(v=>v<.24))pad.block=false;return}
  if(paused&&$('devices')&&pad.learning!==null){
   if(j>=0){
@@ -1163,25 +1244,27 @@ function pollPad(dt,t){
   return
  }
  if(press(9)){if($('devices'))closeDialog();else if(!paused)inputDialog();return}
+ const single=a.length<4
+ const [aimX=0,aimY=0]=a
+ const pipeX=single?aimX:a[2],pipeY=single?aimY:a[3]
  if(paused||mode==='home'||mode==='result'){
-  if(!paused&&mode==='result'){s.angle+=(a[2]||0)*dt*3;moveView((a[0]||0)*dt*300,0)}
-  let dir=val(10)>.5||val(12)>.5||a[1]<-.6?-1:val(11)>.5||val(13)>.5||a[1]>.6?1:0
+  if(!paused&&mode==='result'){s.angle+=aimX*dt*3;moveView((single?0:pipeX)*dt*300,0)}
+  let dir=val(10)>.5||val(12)>.5||pipeY<-.6?-1:val(11)>.5||val(13)>.5||pipeY>.6?1:0
   gamepadMenu(t,dir,press(0),press(1));return
  }
  if(!['bench','gather'].includes(mode))return
  if(press(1)){action('leave');return}
- let [lx=0,ly=0,rx=0,ry=0]=a
  if(pad.motion&&p.pose?.angularVelocity){
   let rate=p.pose.angularVelocity
   pad.posePitch=clamp(pad.posePitch+rate[0]*dt,-.62,.62);view3.aim=pad.posePitch
   if(Math.abs(rate[2])>.08)pad.spin=clamp(rate[2]*14,-85,85)
  }
- if(Math.abs(lx)>.01)pad.spin=lx*74
- if(Math.abs(ly)>.01)view3.aim=-ly*.62
+ if(Math.abs(pipeX)>.01)pad.spin=pipeX*74
+ if(Math.abs(pipeY)>.01)view3.aim=-pipeY*.62
  if(val(3)>.5)pad.spin=34
  if(val(8)>.48){
   if(press(8)){view3.yaw=.26;view3.zoom=1;zeroTilt()}
-  moveView(rx*dt*350,ry*dt*380);return
+  moveView(aimX*dt*350,aimY*dt*380);return
  }
  if(mode==='gather'){
   if(press(0))action('insert')
@@ -1205,8 +1288,8 @@ function pollPad(dt,t){
  if(!pad.held&&power>.11)pad.origin=pad.ux
  pad.held=power>.11
  if(tab===1){if(!s.open)pad.air=power*pressure;return}
- if(a.length<4){rx=lx;ry=ly;pad.spin=val(3)>.5?34:null;view3.aim=0}
- pad.ux=clamp(pad.ux+rx*dt*.84,0,1);pad.uy=clamp(pad.uy+ry*dt*.85,-.62,.62)
+ if(single){pad.spin=val(3)>.5?34:null;view3.aim=0}
+ pad.ux=clamp(pad.ux+aimX*dt*.84,0,1);pad.uy=clamp(pad.uy+aimY*dt*.85,-.62,.62)
  if(!layout||drag)return
  if(!pad.held){if(contact?.pad){contact=null;s.cut=0}return}
  let [x,y]=aimPoint(),point=surfacePoint(x,y)
@@ -1279,7 +1362,7 @@ const orders=()=>tr(['瑠璃のグラス','お揃いのペアグラス','丸い�
 const plan=i=>{let [h,w,d]=commissions[i];return tr(`高さ ${h}・幅 ${w}・口径 ${d} cm`,`H ${h} · W ${w} · Rim ${d} cm`)}
 function toast(msg){clearTimeout(timer);$('notice').textContent=msg;$('notice').style.display='block';timer=setTimeout(()=>$('notice').style.display='none',2350)}
 function stopInputs(){stopPad();view3.points.clear();view3.pinch=view3.drag=null;prevHit=false;blowing=heating=turning=false;drag=contact=null;micStop()}
-function closeDialog(){pad.learning=null;modal.hidden=true;modal.innerHTML='';paused=false}
+function closeDialog(){refreshPadGuide();pad.learning=null;modal.hidden=true;modal.innerHTML='';paused=false}
 function dialog(title,content,back='close'){
  stopInputs();paused=true;modal.hidden=false
  modal.innerHTML=`<div class="panel"><div class="section"><h2>${title}</h2>${btn(back,icon('close'),'plain','aria-label="Close"')}</div>${content}</div>`
@@ -1312,12 +1395,13 @@ function drawHeader(){
  $('top').innerHTML=`<div class="brand">${a?icon('crest'):btn('leave',icon('back'),'plain','aria-label="Home"')}${a?'':mode==='result'?tr('作品鑑賞','Preview'):s.order<0?tr('自由制作','Free play'):orders()[s.order]+(s.order===1?first?' 2/2':' 1/2':'')}</div>
  <div class="links">${!a&&mode!=='cool'?btn('orbit','3D',view3.assist?'active orb':'orb','aria-label="'+tr('3D 視点','3D view')+'" aria-pressed="'+view3.assist+'"'):''}${btn('devices',icon('pad'),pad.device||tiltInput.on?'linked':'','aria-label="'+tr('操作と振動','Input and vibration')+'"')}${btn('help' ,icon('help'),'','aria-label="Help"')}${btn('sound',icon(prefs.sound?'sound':'mute'),'','aria-label="Sound"')}${btn('lang',tr('EN','日本語'))}</div>`
 }
-function drawUI(){
+function drawUI(){drawScreen();refreshPadGuide()}
+function drawScreen(){
  document.documentElement.lang=tr('ja','en');document.body.className=mode==='home'?'home':'playing';drawHeader()
  if(mode==='home'){
   ui.innerHTML=`<div class="menu"><h1>硝子工房</h1><div class="subtitle">GLASS ATELIER</div>${[
    ['free',savedDraft?tr('制作を再開','Resume'):tr('自由制作','Free play')],['orders',tr('受注制作','Commissions')],['gallery',tr('展示・販売','Gallery & shop')]
-  ].map(([k,n],i)=>btn(k,`<span class="row">${icon(k)}${n}</span>${icon('arrow')}`,i?'':'primary')).join('')}</div><div class="edition">GLASSBLOWING SIMULATOR</div>`;return
+  ].map(([k,n],i)=>btn(k,`<span class="row">${icon(k)}${n}</span>${icon('arrow')}`,i?'':'primary')).join('')}</div><div id="padGuide" hidden></div><div class="edition">GLASSBLOWING SIMULATOR</div>`;return
  }
  if(mode==='result'){resultUI();return}
  if(mode==='cool'){ui.innerHTML=`<div class="dock"><h2>${tr('徐冷中','Annealing')}</h2><br><small id="coolTemp"></small></div>`;return}
@@ -1343,7 +1427,7 @@ function drawUI(){
   controls=btn('finishTool',s.open?tr('口・底を整える','Rim & foot'):tr('ポンテ竿','Punty'),'active')+btn('cool',tr('徐冷する','Anneal')+icon('arrow'),'primary')
  }
  ui.innerHTML=`<div class="metrics"><div><div class="temp" id="temp"></div><div class="track"><i id="meter"></i></div><small id="thermal"></small></div><div class="measure"><div id="size"></div><div id="target">${s.order<0?'':plan(s.order)}${first?'<br>'+tr('一作目の口径 ','First rim ')+first.mouth.toFixed(1)+' cm':''}</div></div></div>
- <div class="dock"><div class="guide" id="guide">${guide}</div>
+ <div class="dock"><div id="padGuide" hidden></div><div class="guide ${taking||tab===0||tab===3&&!s.open?'touchOnly':''}" id="guide">${guide}</div>
  <div class="pad ${taking?'':tab===2?'tools':tab===0?'palette':''}">${controls}</div>
  ${taking?'':`<div class="tabs">${rot}${benchOrder.map(i=>btn('tab'+i,icon(['color','air','t1','check'][i])+tabNames()[i],i===tab?'active':'')).join('')}${btn('heat',icon('fire')+tr('再加熱','Reheat'),'','id="heat"')}</div>`}
  </div>`
@@ -1546,7 +1630,7 @@ function resultUI(){
  <div class="row">${btn('photo',tr('写真保存','Photo'))}${btn('film',tr('タイムラプス','Time-lapse'))}${btn('share',tr('共有','Share'))}</div>
  <div class="row">${savedId?btn('sell',sold?tr('売約済','Sold'):tr('販売する','Sell'),'primary',sold||!price?'disabled':''):btn('save',tr('展示室に保存','Save'),'primary')}
  ${!fromGallery&&s.order===1&&!first&&!s.bad?btn('pair',tr('2つ目を作る','Second piece')):btn('leave',fromGallery?tr('展示室へ','Gallery'):tr('工房へ','Home'))}</div>
- ${fromGallery?btn('delete',tr('展示から削除','Remove'),'plain'):''}</div>`
+ <div id="padGuide" hidden></div>${fromGallery?btn('delete',tr('展示から削除','Remove'),'plain'):''}</div>`
  $('name').oninput=e=>work.name=e.target.value
 }
 
